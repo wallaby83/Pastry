@@ -11,6 +11,8 @@ import AppKit
 struct ContentView: View {
   let monitor: ClipboardMonitor
   @State private var query = ""
+  @State private var keyMonitor: Any?
+  @State private var isAccessibilityTrusted: Bool = AccessibilityHelper.ensureTrusted(prompt: false)
   @AppStorage("maxHistoryCount") private var maxCount: Int = 50
 
   var filteredHistory: [String] {
@@ -28,6 +30,10 @@ struct ContentView: View {
         .font(.headline)
         .padding()
 
+      if !isAccessibilityTrusted {
+        accessibilityBanner
+      }
+
       TextField("검색...", text: $query)
         .textFieldStyle(.roundedBorder)
         .padding(.horizontal)
@@ -39,13 +45,20 @@ struct ContentView: View {
           .padding()
         Spacer()
       } else {
-        List(filteredHistory, id: \.self) { text in
+        List(Array(filteredHistory.enumerated()), id: \.element) { idx, text in
           Button {
-            monitor.copyToPasteboard(text)
+            PasteSimulator.paste(text: text, monitor: monitor)
           } label: {
-            Text(text)
-              .lineLimit(1)
-              .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+              Text(text)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+              if idx < 9 {
+                Text("⌘\(idx + 1)")
+                  .font(.caption.monospaced())
+                  .foregroundStyle(.secondary)
+              }
+            }
           }
           .buttonStyle(.plain)
         }
@@ -68,6 +81,64 @@ struct ContentView: View {
       .padding()
     }
     .frame(width: 320, height: 480)
+    .onAppear {
+      installKeyMonitor()
+      isAccessibilityTrusted = AccessibilityHelper.ensureTrusted(prompt: false)
+    }
+    .onDisappear {
+      removeKeyMonitor()
+    }
+  }
+
+  private var accessibilityBanner: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "exclamationmark.triangle.fill")
+        .foregroundStyle(.orange)
+      VStack(alignment: .leading, spacing: 2) {
+        Text("자동 붙여넣기 권한 필요")
+          .font(.caption.bold())
+        Text("손쉬운 사용에서 Pastry 허용")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+      Spacer()
+      Button("열기") {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+          NSWorkspace.shared.open(url)
+        }
+      }
+      .controlSize(.small)
+    }
+    .padding(8)
+    .background(Color.orange.opacity(0.15))
+    .cornerRadius(6)
+    .padding(.horizontal)
+    .padding(.bottom, 8)
+  }
+
+  private func installKeyMonitor() {
+    if keyMonitor != nil { return }
+    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+      let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+      if event.keyCode == 53 {
+        MenuBarOpener.toggle()
+        return nil
+      }
+      guard mods == .command,
+            let chars = event.charactersIgnoringModifiers,
+            let digit = Int(chars), (1...9).contains(digit),
+            digit - 1 < filteredHistory.count
+      else { return event }
+      PasteSimulator.paste(text: filteredHistory[digit - 1], monitor: monitor)
+      return nil
+    }
+  }
+
+  private func removeKeyMonitor() {
+    if let m = keyMonitor {
+      NSEvent.removeMonitor(m)
+      keyMonitor = nil
+    }
   }
 }
 
