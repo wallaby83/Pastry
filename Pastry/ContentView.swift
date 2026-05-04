@@ -12,6 +12,7 @@ struct ContentView: View {
   let monitor: ClipboardMonitor
   @State private var query = ""
   @State private var keyMonitor: Any?
+  @State private var isRecording = false
   @State private var isAccessibilityTrusted: Bool = AccessibilityHelper.ensureTrusted(prompt: false)
   @AppStorage("maxHistoryCount") private var maxCount: Int = 50
 
@@ -67,6 +68,7 @@ struct ContentView: View {
       Divider()
 
       VStack(spacing: 8) {
+        HotKeyRecorder(isRecording: $isRecording)
         Stepper("최대 \(maxCount) 개 보관", value: $maxCount, in: 10...500, step: 10)
         HStack {
           Button("전체 삭제", role: .destructive) {
@@ -87,6 +89,11 @@ struct ContentView: View {
     }
     .onDisappear {
       removeKeyMonitor()
+      isRecording = false
+    }
+    .onChange(of: isRecording) { _, _ in
+      removeKeyMonitor()
+      installKeyMonitor()
     }
   }
 
@@ -119,11 +126,21 @@ struct ContentView: View {
   private func installKeyMonitor() {
     if keyMonitor != nil { return }
     keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-      let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
       if event.keyCode == 53 {
-        MenuBarOpener.toggle()
+        if isRecording {
+          isRecording = false
+        } else {
+          MenuBarOpener.toggle()
+        }
         return nil
       }
+
+      if isRecording {
+        captureHotKey(event)
+        return nil
+      }
+
+      let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
       guard mods == .command,
             let chars = event.charactersIgnoringModifiers,
             let digit = Int(chars), (1...9).contains(digit),
@@ -139,6 +156,21 @@ struct ContentView: View {
       NSEvent.removeMonitor(m)
       keyMonitor = nil
     }
+  }
+
+  private func captureHotKey(_ event: NSEvent) {
+    let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    let modifierMask: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+    if mods.intersection(modifierMask).isEmpty { return }
+    let chars = (event.charactersIgnoringModifiers ?? "?").uppercased()
+    HotKeySettings.shared.update(
+      HotKeyConfig(
+        keyCode: UInt32(event.keyCode),
+        carbonModifiers: HotKeyConfig.carbonModifiers(from: mods),
+        displayChar: chars
+      )
+    )
+    isRecording = false
   }
 }
 

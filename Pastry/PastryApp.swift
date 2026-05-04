@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import Carbon.HIToolbox
 
 @main
 struct PastryApp: App {
@@ -17,10 +16,27 @@ struct PastryApp: App {
     let trusted = AccessibilityHelper.ensureTrusted()
     print("Accessibility trusted=\(trusted)")
 
-    hotKey.register(
-      keyCode: UInt32(kVK_ANSI_V),
-      modifiers: UInt32(cmdKey | optionKey)
-    ) {
+    applyHotKey()
+
+    NotificationCenter.default.addObserver(
+      forName: .hotKeyConfigChanged,
+      object: nil,
+      queue: .main
+    ) { [hotKey] _ in
+      Task { @MainActor in
+        let cfg = HotKeySettings.shared.current
+        hotKey.unregister()
+        hotKey.register(keyCode: cfg.keyCode, modifiers: cfg.carbonModifiers) {
+          PreviousAppHolder.shared.capture()
+          MenuBarOpener.toggle()
+        }
+      }
+    }
+  }
+
+  private func applyHotKey() {
+    let cfg = HotKeySettings.shared.current
+    hotKey.register(keyCode: cfg.keyCode, modifiers: cfg.carbonModifiers) {
       PreviousAppHolder.shared.capture()
       MenuBarOpener.toggle()
     }
